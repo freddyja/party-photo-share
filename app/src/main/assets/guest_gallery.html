@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f7fb">
+<title>Party Photos</title>
+<!-- Party Photo Share guest gallery v001 - served by the host phone at GET / -->
+<style>
+:root{--bg:#f7f7fb;--surface:#fff;--text:#1b1b21;--muted:#5d5e6b;--primary:#3f51b5;--primary-soft:#e3e6f8;--on-primary-soft:#24306e;--green:#1e8e3e;--green-soft:#dff3e4}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif}
+body.no-scroll{overflow:hidden}
+button{font:inherit;cursor:pointer}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:16px 16px 8px}
+.top{display:flex;align-items:flex-start;gap:12px}
+.titles{flex:1;min-width:0}
+h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--muted);font-size:14px;margin-top:2px}
+.sub .new{color:var(--green);font-weight:600}
+.refresh{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--primary-soft);color:var(--on-primary-soft);font-weight:600;font-size:14px;padding:10px 16px;border-radius:999px;flex:none}
+.refresh svg{width:18px;height:18px}
+.refresh.spinning svg{animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.live{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--green-soft);color:#14532d;font-size:12px;font-weight:600}
+.live .dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:pulse 2s infinite}
+.live.offline{background:#fde7e7;color:#8a1c1c}
+.live.offline .dot{background:#d93025;animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(30,142,62,.45)}70%{box-shadow:0 0 0 6px rgba(30,142,62,0)}100%{box-shadow:0 0 0 0 rgba(30,142,62,0)}}
+.hint{font-size:12px;color:var(--muted)}
+.banner{display:none;margin:10px auto 0;max-width:100%;align-items:center;gap:8px;background:var(--primary);color:#fff;border:0;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:600;box-shadow:0 4px 12px rgba(63,81,181,.35)}
+.banner.show{display:flex;animation:drop .25s ease-out}
+@keyframes drop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;padding:4px 4px 120px}
+@media (min-width:600px){.grid{grid-template-columns:repeat(4,1fr)}}
+@media (min-width:900px){.grid{grid-template-columns:repeat(6,1fr)}}
+.tile{position:relative;aspect-ratio:1/1;background:#e6e6ee;overflow:hidden;border-radius:6px;cursor:pointer;user-select:none;outline:none}
+.tile img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .15s,border-radius .15s}
+.tile.selected{background:#dfe3fb;box-shadow:inset 0 0 0 3px var(--primary)}
+.tile.selected img{transform:scale(.88);border-radius:6px}
+.tile:focus-visible{box-shadow:inset 0 0 0 3px #9aa5e6}
+.tile.fresh{animation:pop .45s ease-out}
+@keyframes pop{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
+.badge-new{position:absolute;top:6px;left:6px;background:var(--primary);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.check{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center}
+.check svg{width:14px;height:14px;opacity:0}
+.tile.selected .check{background:var(--primary)}
+.tile.selected .check svg{opacity:1}
+.expand{position:absolute;bottom:6px;right:6px;width:32px;height:32px;border:0;border-radius:50%;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:0}
+.expand svg{width:18px;height:18px}
+.empty{text-align:center;color:var(--muted);padding:48px 24px}
+.empty[hidden]{display:none}
+.actionbar{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;align-items:center;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--surface);box-shadow:0 -4px 16px rgba(0,0,0,.08);transform:translateY(110%);transition:transform .2s}
+.actionbar.show{transform:none}
+.count{flex:1;font-weight:600}
+.btn-text{background:none;border:0;color:var(--primary);font-weight:600;padding:10px 12px}
+.btn-primary{background:var(--primary);color:#fff;border:0;border-radius:999px;padding:12px 18px;font-weight:600;display:inline-flex;gap:6px;align-items:center}
+.btn-primary svg{width:18px;height:18px}
+.btn-outline{background:transparent;color:#fff;border:1.5px solid rgba(255,255,255,.7);border-radius:999px;padding:11px 18px;font-weight:600}
+.btn-outline.on{background:#fff;color:var(--primary);border-color:#fff}
+.viewer{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.94);display:none;flex-direction:column}
+.viewer.show{display:flex}
+.vbar{display:flex;align-items:center;gap:12px;padding:12px 12px 8px;color:#fff}
+.vbtn{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:50%;width:40px;height:40px;font-size:18px}
+.vname{font-size:14px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vstage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0}
+.vstage img{max-width:100%;max-height:100%;object-fit:contain}
+.vnav{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.14);color:#fff;border:0;width:44px;height:44px;border-radius:50%;font-size:26px;line-height:1}
+.vnav.prev{left:8px}.vnav.next{right:8px}
+.vactions{display:flex;justify-content:center;gap:12px;padding:12px 16px calc(16px + env(safe-area-inset-bottom))}
+.toast{position:fixed;left:50%;bottom:88px;z-index:30;transform:translate(-50%,20px);background:#2b2b33;color:#fff;font-size:14px;padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="titles">
+      <h1 id="title">Party Photos</h1>
+      <div class="sub"><span id="count">Loading photos…</span><span id="newCount" class="new"></span></div>
+    </div>
+    <button id="refreshBtn" class="refresh" type="button" aria-label="Refresh photos">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+      <span>Refresh</span>
+    </button>
+  </div>
+  <div class="meta">
+    <span id="live" class="live"><span class="dot"></span><span id="liveText">Live · Auto-refresh on</span></span>
+    <span id="hint" class="hint">Tap photos to select</span>
+  </div>
+  <button id="banner" class="banner" type="button" aria-live="polite">✦ <span id="bannerText"></span></button>
+</header>
+<main>
+  <div id="grid" class="grid"></div>
+  <div id="empty" class="empty" hidden>No photos yet. New photos from the host will show up here automatically.</div>
+</main>
+<div id="actionbar" class="actionbar" role="region" aria-label="Selected photos">
+  <span id="selCount" class="count">0 selected</span>
+  <button id="clearBtn" class="btn-text" type="button">Clear</button>
+  <button id="downloadBtn" class="btn-primary" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>
+    <span>Download Selected</span>
+  </button>
+</div>
+<div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="Photo preview">
+  <div class="vbar"><button id="vClose" class="vbtn" type="button" aria-label="Close preview">✕</button><span id="vName" class="vname"></span></div>
+  <div class="vstage">
+    <button id="vPrev" class="vnav prev" type="button" aria-label="Previous photo">‹</button>
+    <img id="vImg" alt="">
+    <button id="vNext" class="vnav next" type="button" aria-label="Next photo">›</button>
+  </div>
+  <div class="vactions">
+    <button id="vSelect" class="btn-outline" type="button">Select</button>
+    <button id="vDownload" class="btn-primary" type="button">Download</button>
+  </div>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<script>
+(function () {
+  'use strict';
+  var POLL_MS = 4000;
+  var BANNER_HIDE_MS = 12000;
+  var $ = function (id) { return document.getElementById(id); };
+  var grid = $('grid'), titleEl = $('title'), countEl = $('count'), newCountEl = $('newCount');
+  var liveEl = $('live'), liveText = $('liveText'), refreshBtn = $('refreshBtn'), hintEl = $('hint');
+  var banner = $('banner'), bannerText = $('bannerText'), emptyEl = $('empty');
+  var actionbar = $('actionbar'), selCount = $('selCount'), clearBtn = $('clearBtn'), downloadBtn = $('downloadBtn');
+  var viewer = $('viewer'), vImg = $('vImg'), vName = $('vName'), vSelect = $('vSelect'), vDownload = $('vDownload');
+  var vClose = $('vClose'), vPrev = $('vPrev'), vNext = $('vNext'), toastEl = $('toast');
+
+  var tiles = new Map();   // id -> { photo, el }
+  var selected = new Set();
+  var newIds = new Set();
+  var pendingNew = 0;
+  var firstLoad = true, inFlight = false;
+  var pollTimer = null, bannerTimer = null, toastTimer = null;
+  var viewerId = null;
+  var total = 0;
+  var folderId = null;   // active folder on the host; a change resets the grid
+
+  var CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
+  var EXPAND_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>';
+
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function photoUrl(id, download) { return '/api/photo/' + encodeURIComponent(id) + (download ? '?download=1' : ''); }
+
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2600);
+  }
+
+  function createTile(photo, isNew) {
+    var id = String(photo.id);
+    var el = document.createElement('div');
+    el.className = 'tile' + (isNew ? ' fresh' : '');
+    el.dataset.id = id;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-pressed', 'false');
+    el.setAttribute('tabindex', '0');
+    var img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = photo.name || 'Photo';
+    img.src = photo.thumbUrl || ('/api/thumb/' + encodeURIComponent(id));
+    el.appendChild(img);
+    if (isNew) {
+      var badge = document.createElement('span');
+      badge.className = 'badge-new';
+      badge.textContent = 'New';
+      el.appendChild(badge);
+    }
+    var check = document.createElement('span');
+    check.className = 'check';
+    check.innerHTML = CHECK_SVG;
+    el.appendChild(check);
+    var expand = document.createElement('button');
+    expand.type = 'button';
+    expand.className = 'expand';
+    expand.setAttribute('aria-label', 'Preview full size');
+    expand.innerHTML = EXPAND_SVG;
+    el.appendChild(expand);
+    tiles.set(id, { photo: photo, el: el });
+    return el;
+  }
+
+  // ---------- live updates ----------
+  function resetGrid() {
+    if (viewerId) closeViewer(true);
+    tiles.clear();
+    selected.clear();
+    newIds.clear();
+    while (grid.firstChild) grid.removeChild(grid.firstChild);
+    clearTimeout(bannerTimer);
+    hideBanner();
+    firstLoad = true;
+    window.scrollTo(0, 0);
+  }
+
+  function apply(data) {
+    var name = data.folderName || 'Party Photos';
+    var incomingFolder = data.folderId != null ? String(data.folderId) : null;
+    if (folderId !== null && incomingFolder !== null && incomingFolder !== folderId) {
+      resetGrid(); // host switched the shared folder: show the new folder cleanly
+      toast('Now showing ' + name);
+    }
+    if (incomingFolder !== null) folderId = incomingFolder;
+    if (titleEl.textContent !== name) {
+      titleEl.textContent = name;
+      document.title = name + ' · Party Photos';
+    }
+    var photos = Array.isArray(data.photos) ? data.photos : [];
+    var incoming = new Set();
+    photos.forEach(function (p) { incoming.add(String(p.id)); });
+
+    // Photos removed from the host folder disappear from the grid.
+    tiles.forEach(function (entry, id) {
+      if (!incoming.has(id)) {
+        entry.el.remove();
+        tiles.delete(id);
+        selected.delete(id);
+        newIds.delete(id);
+        if (viewerId === id) closeViewer(false);
+      }
+    });
+
+    var added = photos.filter(function (p) { return !tiles.has(String(p.id)); });
+    if (added.length) {
+      var frag = document.createDocumentFragment();
+      var isNew = !firstLoad;
+      added.forEach(function (p) {
+        if (isNew) newIds.add(String(p.id));
+        frag.appendChild(createTile(p, isNew));
+      });
+      if (isNew) {
+        grid.insertBefore(frag, grid.firstChild); // newest at the top, no page reload
+        pendingNew += added.length;
+        showBanner();
+      } else {
+        grid.appendChild(frag);
+      }
+    }
+    firstLoad = false;
+    total = photos.length;
+    countEl.textContent = plural(total, 'photo');
+    newCountEl.textContent = newIds.size ? ' · ' + newIds.size + ' new' : '';
+    emptyEl.hidden = total > 0;
+    updateSelectionUI();
+  }
+
+  function showBanner() {
+    bannerText.textContent = plural(pendingNew, 'new photo') + ' added · Live';
+    banner.classList.add('show');
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(hideBanner, BANNER_HIDE_MS);
+  }
+  function hideBanner() {
+    banner.classList.remove('show');
+    pendingNew = 0;
+  }
+
+  function setLive(ok) {
+    liveEl.classList.toggle('offline', !ok);
+    liveText.textContent = ok ? 'Live · Auto-refresh on' : 'Reconnecting… · Check Wi-Fi';
+  }
+
+  function load(manual) {
+    if (inFlight) return Promise.resolve();
+    inFlight = true;
+    if (manual) refreshBtn.classList.add('spinning');
+    return fetch('/api/photos', { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        setLive(true);
+        apply(data);
+        if (manual) toast('Up to date · ' + plural(total, 'photo'));
+      })
+      .catch(function () {
+        setLive(false);
+        if (manual) toast('Can\'t reach the host phone. Make sure you are on the same Wi-Fi.');
+      })
+      .then(function () {
+        inFlight = false;
+        if (manual) setTimeout(function () { refreshBtn.classList.remove('spinning'); }, 300);
+      });
+  }
+
+  function schedule() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(tick, POLL_MS);
+  }
+  function tick() {
+    if (document.hidden) { schedule(); return; }
+    load(false).then(schedule);
+  }
+
+  // ---------- selection & download ----------
+  function toggleSelect(id, force) {
+    var entry = tiles.get(id);
+    if (!entry) return;
+    var on = typeof force === 'boolean' ? force : !selected.has(id);
+    if (on) selected.add(id); else selected.delete(id);
+    entry.el.classList.toggle('selected', on);
+    entry.el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    updateSelectionUI();
+  }
+
+  function updateSelectionUI() {
+    var n = selected.size;
+    selCount.textContent = n + ' selected';
+    actionbar.classList.toggle('show', n > 0);
+    hintEl.textContent = n > 0 ? 'Tap more photos, then Download Selected' : 'Tap photos to select · ⤢ to preview';
+    if (viewerId) syncViewerSelect();
+  }
+
+  function orderedSelection() {
+    var ids = [];
+    grid.querySelectorAll('.tile.selected').forEach(function (el) { ids.push(el.dataset.id); });
+    return ids;
+  }
+
+  function triggerDownload(url) {
+    var a = document.createElement('a');
+    a.href = url;
+    a.setAttribute('download', '');
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { a.remove(); }, 0);
+  }
+
+  function downloadSelected() {
+    var ids = orderedSelection();
+    if (!ids.length) return;
+    if (ids.length === 1) {
+      triggerDownload(photoUrl(ids[0], true));
+      toast('Downloading 1 photo…');
+    } else {
+      triggerDownload('/api/download-zip?ids=' + ids.map(encodeURIComponent).join(','));
+      toast('Preparing a ZIP of ' + ids.length + ' photos…');
+    }
+  }
+
+  // ---------- full-size preview ----------
+  function openViewer(id) {
+    var entry = tiles.get(id);
+    if (!entry) return;
+    if (!viewer.classList.contains('show')) {
+      try { history.pushState({ pps: 'viewer' }, ''); } catch (e) { /* ignore */ }
+    }
+    viewerId = id;
+    vImg.src = entry.photo.fullUrl || photoUrl(id, false);
+    vImg.alt = entry.photo.name || 'Photo';
+    vName.textContent = entry.photo.name || '';
+    syncViewerSelect();
+    viewer.classList.add('show');
+    document.body.classList.add('no-scroll');
+  }
+
+  function closeViewer(fromPop) {
+    if (!viewerId) return;
+    if (!fromPop && history.state && history.state.pps === 'viewer') { history.back(); return; }
+    viewer.classList.remove('show');
+    document.body.classList.remove('no-scroll');
+    vImg.removeAttribute('src');
+    viewerId = null;
+  }
+
+  function syncViewerSelect() {
+    var on = selected.has(viewerId);
+    vSelect.textContent = on ? '✓ Selected' : 'Select';
+    vSelect.classList.toggle('on', on);
+  }
+
+  function step(dir) {
+    if (!viewerId) return;
+    var els = Array.prototype.slice.call(grid.children);
+    var i = els.findIndex(function (el) { return el.dataset.id === viewerId; });
+    var next = els[i + dir];
+    if (i >= 0 && next) openViewer(next.dataset.id);
+  }
+
+  // ---------- events ----------
+  grid.addEventListener('click', function (e) {
+    var tile = e.target.closest('.tile');
+    if (!tile) return;
+    if (e.target.closest('.expand')) { openViewer(tile.dataset.id); return; }
+    toggleSelect(tile.dataset.id);
+  });
+  grid.addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('tile')) {
+      e.preventDefault();
+      toggleSelect(e.target.dataset.id);
+    }
+  });
+  clearBtn.addEventListener('click', function () {
+    Array.from(selected).forEach(function (id) { toggleSelect(id, false); });
+  });
+  downloadBtn.addEventListener('click', downloadSelected);
+  refreshBtn.addEventListener('click', function () { load(true).then(schedule); });
+  banner.addEventListener('click', function () {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    hideBanner();
+  });
+  vClose.addEventListener('click', function () { closeViewer(false); });
+  vPrev.addEventListener('click', function () { step(-1); });
+  vNext.addEventListener('click', function () { step(1); });
+  vSelect.addEventListener('click', function () { if (viewerId) toggleSelect(viewerId); });
+  vDownload.addEventListener('click', function () {
+    if (!viewerId) return;
+    triggerDownload(photoUrl(viewerId, true));
+    toast('Downloading 1 photo…');
+  });
+  var touchX = null;
+  vImg.addEventListener('touchstart', function (e) { touchX = e.touches[0].clientX; }, { passive: true });
+  vImg.addEventListener('touchend', function (e) {
+    if (touchX === null) return;
+    var dx = e.changedTouches[0].clientX - touchX;
+    touchX = null;
+    if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1);
+  });
+  window.addEventListener('popstate', function () { if (viewerId) closeViewer(true); });
+  document.addEventListener('keydown', function (e) {
+    if (!viewerId) return;
+    if (e.key === 'Escape') closeViewer(false);
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key === 'ArrowRight') step(1);
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) load(false).then(schedule);
+  });
+
+  updateSelectionUI();
+  load(false).then(schedule);
+})();
+</script>
+</body>
+</html>
