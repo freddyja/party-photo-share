@@ -1,5 +1,5 @@
-// Party Photo Share v001 - DOM behaviour harness for guest_gallery.html (no browser needed).
-// Usage: node gallery_dom_harness.js <baseUrl> <path-to-guest_gallery.html>
+// Party Photo Share v002 - DOM behaviour harness for guest_gallery.html (no browser needed).
+// Usage: node gallery_dom_harness.js <baseUrl> <path-to-guest_gallery.html> [desktop|iphone|android]
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
@@ -7,6 +7,8 @@ const base = process.argv[2];
 const html = fs.readFileSync(process.argv[3], 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const downloads = [];
+const MODE = process.argv[4] || 'desktop';
+const UAS = { desktop: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/131', iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1', android: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36' };
 let failures = 0;
 function check(name, cond, detail) {
   if (!cond) failures++;
@@ -60,6 +62,7 @@ const sandbox = {
   document, history: historyObj, console, listeners: {},
   setTimeout, clearTimeout, Promise, Map, Set, Array, Math, String,
   fetch: (url, opts) => fetch(base + url, opts),
+  navigator: { userAgent: UAS[MODE] || UAS.desktop, platform: 'Linux', maxTouchPoints: MODE === 'desktop' ? 0 : 5 },
   scrollTo() {}, addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
 };
 sandbox.window = sandbox;
@@ -68,6 +71,40 @@ const $ = id => document.getElementById(id);
 const tileIds = () => $('grid').children.map(t => t.dataset.id);
 const hasBadge = t => t.children.some(c => c.classList.contains('badge-new'));
 async function getJson(p) { return (await fetch(base + p)).json(); }
+
+async function platformFlow(grid) {
+  const t0 = grid.children[0], t2 = grid.children[2];
+  t0.click(); t2.click();
+  if (MODE === 'iphone') {
+    check('iphone: button says Save to Photos', $('downloadLabel').textContent === 'Save to Photos', $('downloadLabel').textContent);
+    $('downloadBtn').click();
+    check('iphone: Save opens the full photo instead of downloading', $('viewer').classList.contains('show') && $('vImg').src === '/api/photo/' + t0.dataset.id && downloads.length === 0, $('vImg').src);
+    check('iphone: shows "Press and hold, then tap Save to Photos" hint', !$('vHint').hidden && $('vHint').textContent.indexOf('Press and hold, then tap Save to Photos') === 0, $('vHint').textContent);
+    check('iphone: viewer shows 1 of 2', $('vName').textContent.endsWith('1 of 2'), $('vName').textContent);
+    $('vNext').click();
+    check('iphone: next steps through the selected photos only', $('vImg').src === '/api/photo/' + t2.dataset.id && $('vName').textContent.endsWith('2 of 2'));
+    $('vNext').click();
+    check('iphone: stops at the last selected photo', $('vImg').src === '/api/photo/' + t2.dataset.id);
+    $('vDownload').click();
+    check('iphone: viewer Save to Photos never triggers a Files download or ZIP', downloads.length === 0 && $('vDownload').textContent === 'Save to Photos');
+    $('vClose').click();
+    check('iphone: closing hides the hint', !$('viewer').classList.contains('show') && $('vHint').hidden);
+  } else {
+    check('android: button says Download 2 Photos', $('downloadLabel').textContent === 'Download 2 Photos', $('downloadLabel').textContent);
+    $('downloadBtn').click();
+    await sleep(1600);
+    check('android: each JPG downloads separately (no ZIP)', downloads.length === 2 && downloads[0] === '/api/photo/' + t0.dataset.id + '?download=1' && downloads[1] === '/api/photo/' + t2.dataset.id + '?download=1', downloads.join(' '));
+    check('android: never requests a ZIP', downloads.every(u => u.indexOf('download-zip') < 0));
+    const expand = t2.children.find(c => c.classList.contains('expand'));
+    expand.click();
+    $('vDownload').click();
+    await sleep(200);
+    check('android: viewer Download saves that one JPG', downloads.length === 3 && downloads[2] === '/api/photo/' + t2.dataset.id + '?download=1', downloads[2]);
+    check('android: no press-and-hold hint on Android', $('vHint').hidden !== false);
+  }
+  console.log('DOM_HARNESS_' + (failures ? 'FAILED ' + failures : 'OK'));
+  process.exit(failures ? 1 : 0);
+}
 
 (async () => {
   const initial = await getJson('/api/photos');
@@ -78,6 +115,7 @@ async function getJson(p) { return (await fetch(base + p)).json(); }
   check('title shows folder name', $('title').textContent === initial.folderName);
   check('no New badges on first load', grid.children.every(t => !hasBadge(t)));
   check('live pill online', !$('live').classList.contains('offline') && $('liveText').textContent === 'Live · Auto-refresh on');
+  if (MODE !== 'desktop') { await platformFlow(grid); return; }
 
   const a = await getJson('/__test/add');
   const b = await getJson('/__test/add');

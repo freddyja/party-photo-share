@@ -67,6 +67,7 @@ fun QrScreen(
     useLocalQr: Boolean,
     sync: RedirectSyncState,
     onToggleQr: () -> Unit,
+    relayUrl: String? = null,
 ) {
     BackHandler(onBack = onBack)
     val view = LocalView.current
@@ -75,7 +76,8 @@ fun QrScreen(
         onDispose { view.keepScreenOn = false }
     }
     // Default: the permanent redirect link, so the QR never changes. Fallback: the local IP URL.
-    val url = if (useLocalQr) share.url else permanentUrl
+    // v003: when the HTTPS relay is live, the QR opens the secure gallery for this party.
+    val url = if (useLocalQr) share.url else (relayUrl ?: permanentUrl)
     val qr = remember(url) { url?.let { QrCodeGenerator.render(it, 900).asImageBitmap() } }
 
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
@@ -142,6 +144,8 @@ fun QrScreen(
                 Text(
                     if (useLocalQr) {
                         "Offline fallback: guests on this Wi-Fi or hotspot scan the local address"
+                    } else if (relayUrl != null) {
+                        "Secure gallery: works on any internet connection. Save to Photos on iPhone and Android"
                     } else if (sync.status == SyncStatus.SYNCED) {
                         "Same QR every party. Guests join your Wi-Fi or hotspot, then scan"
                     } else {

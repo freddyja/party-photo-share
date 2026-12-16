@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Party Photo Share v001 - local verification for the guest gallery page.
+"""Party Photo Share v002 - local verification for the guest gallery pages.
 
 Serves the exact app/src/main/assets/guest_gallery.html with a mock of the phone's
 API (same routes and JSON shape as PhotoShareServer.kt) on localhost, then checks:
@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, quote, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 GALLERY = os.path.normpath(os.path.join(HERE, '..', 'app', 'src', 'main', 'assets', 'guest_gallery.html'))
 HARNESS = os.path.join(HERE, 'gallery_dom_harness.js')
+RELAY_GALLERY = os.path.normpath(os.path.join(HERE, '..', 'web', 'party-photo-share', 'g', 'index.html'))
 
 
 class MockPhone:
@@ -216,7 +217,12 @@ def main():
                           ("'New'", 'New badge'),
                           ('data.folderId', 'folder-change detection')]:
         check('page has ' + label, needle in html)
-    for bad in ['navigator.share', 'beforeinstallprompt', 'lang=', 'Install app', 'Check for updates', 'Español', 'Português']:
+    # v002 design: the local page is plain HTTP, where the Share sheet does not exist, so it must not
+    # depend on navigator.share. The HTTPS gallery (web/party-photo-share/g/) is where Share is required.
+    check('local HTTP page does not rely on navigator.share (HTTPS-only API)', 'navigator.share' not in html)
+    check('local page: iPhone press-and-hold hint', 'Press and hold, then tap Save to Photos' in html)
+    check('local page: Android downloads each JPG (downloadEach)', 'function downloadEach' in html and 'isAndroid' in html)
+    for bad in ['beforeinstallprompt', 'lang=', 'Install app', 'Check for updates', 'Español', 'Português']:
         if bad == 'lang=':
             check('English only (single lang attr)', html.count('lang=') == 1 and 'lang="en"' in html)
         else:
@@ -278,6 +284,36 @@ def main():
         if proc.stderr.strip():
             print(proc.stderr.strip()[:1000])
         check('DOM harness (auto-refresh, selection, downloads, folder switch)', proc.returncode == 0 and 'DOM_HARNESS_OK' in proc.stdout)
+        for mode in ('iphone', 'android'):
+            proc = subprocess.run([node, HARNESS, base, GALLERY, mode], capture_output=True, text=True, timeout=120)
+            print(proc.stdout.rstrip())
+            check('DOM harness ' + mode + ' save path', proc.returncode == 0 and 'DOM_HARNESS_OK' in proc.stdout)
+
+    # 5. HTTPS relay gallery (static checks; live behaviour is covered by tools/test_relay_php.py + browser check)
+    rg = open(RELAY_GALLERY, encoding='utf-8').read()
+    rscripts = re.findall(r'<script>(.*?)<\/script>', rg, re.S)
+    check('relay gallery: one inline script', len(rscripts) == 1)
+    r_used = set(re.findall(r"\$\('([^']+)'\)", rscripts[0])) if rscripts else set()
+    r_ids = set(re.findall(r'id="([^"]+)"', rg))
+    check('relay gallery: every element id used by JS exists', r_used and not (r_used - r_ids), sorted(r_used - r_ids))
+    for needle, label in [('nav.share(', 'Save to Photos via Web Share (navigator.share)'),
+                          ('nav.canShare(', 'canShare file check'),
+                          ("'list.php?p='", 'polls relay list.php'),
+                          ("'zip.php?p='", 'desktop ZIP via relay'),
+                          ('downloadUrl', 'per-photo Android download fallback'),
+                          ('POLL_MS = 4000', 'live refresh every 4 s'),
+                          ('noindex', 'noindex meta')]:
+        check('relay gallery has ' + label, needle in rg)
+    check('relay gallery: no press-and-hold hint (iPhone uses the Share sheet)', 'Press and hold' not in rg)
+    check('relay gallery: Android multi-select downloads each JPG', "mode === 'each'" in rg and 'i * 700' in rg)
+    check('relay gallery: English only (single lang attr)', rg.count('lang=') == 1 and 'lang="en"' in rg)
+    check('relay gallery: no http:// subresources (mixed content)', not re.search(r'(src|href)="http://', rg))
+    if node and rscripts:
+        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as tf:
+            tf.write(rscripts[0])
+        proc = subprocess.run([node, '--check', tf.name], capture_output=True, text=True)
+        os.unlink(tf.name)
+        check('relay gallery: node --check zero JS syntax errors', proc.returncode == 0, proc.stderr.strip()[:300])
     server.shutdown()
 
     passed = sum(1 for _, ok in RESULTS if ok)

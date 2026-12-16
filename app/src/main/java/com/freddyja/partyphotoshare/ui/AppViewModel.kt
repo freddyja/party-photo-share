@@ -42,6 +42,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     val shareState: StateFlow<ShareState> = PhotoShareService.state
     val syncState: StateFlow<RedirectSyncState> = RedirectSyncClient.state
+    val relayState: StateFlow<com.freddyja.partyphotoshare.relay.RelayState> = com.freddyja.partyphotoshare.relay.RelayUploader.state
 
     var redirectSettings by mutableStateOf(redirectStore.load())
         private set
