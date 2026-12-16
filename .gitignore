@@ -8,3 +8,9 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+
+# https-relay-v001 local artifacts
+local.properties
+deploy/deploy-log-*.txt
+deploy/known_hosts
+deploy/live-screens/

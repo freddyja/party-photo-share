@@ -1,0 +1,20 @@
+# Party Photo Share HTTPS relay v001 - Apache (IONOS)
+Options -Indexes
+<IfModule mod_headers.c>
+    Header set X-Robots-Tag "noindex, nofollow"
+</IfModule>
+# Helpers, local config and storage are never served directly.
+<FilesMatch "^(relay-lib\.php|relay-config\.php|relay-config\.example\.php|README\.md|.*\.tmp|.*\.json)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^data(/|$) - [F,L]
+</IfModule>
+DirectoryIndex status.php

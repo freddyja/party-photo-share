@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f7f7fb">
 <title>Party Photos</title>
-<!-- Party Photo Share guest gallery v001 - served by the host phone at GET / -->
+<!-- Party Photo Share guest gallery v002 (offline fallback) - served by the host phone at GET / -->
 <style>
 :root{--bg:#f7f7fb;--surface:#fff;--text:#1b1b21;--muted:#5d5e6b;--primary:#3f51b5;--primary-soft:#e3e6f8;--on-primary-soft:#24306e;--green:#1e8e3e;--green-soft:#dff3e4}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -71,6 +71,8 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
 .vactions{display:flex;justify-content:center;gap:12px;padding:12px 16px calc(16px + env(safe-area-inset-bottom))}
 .toast{position:fixed;left:50%;bottom:88px;z-index:30;transform:translate(-50%,20px);background:#2b2b33;color:#fff;font-size:14px;padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+.vhint{margin:0 16px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.14);color:#fff;font-size:14px;text-align:center}
+.vstage img{-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
 </style>
 </head>
 <body>
@@ -100,7 +102,7 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
   <button id="clearBtn" class="btn-text" type="button">Clear</button>
   <button id="downloadBtn" class="btn-primary" type="button">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>
-    <span>Download Selected</span>
+    <span id="downloadLabel">Download Selected</span>
   </button>
 </div>
 <div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="Photo preview">
@@ -110,6 +112,7 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
     <img id="vImg" alt="">
     <button id="vNext" class="vnav next" type="button" aria-label="Next photo">›</button>
   </div>
+  <div id="vHint" class="vhint" role="note" hidden></div>
   <div class="vactions">
     <button id="vSelect" class="btn-outline" type="button">Select</button>
     <button id="vDownload" class="btn-primary" type="button">Download</button>
@@ -125,9 +128,16 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
   var grid = $('grid'), titleEl = $('title'), countEl = $('count'), newCountEl = $('newCount');
   var liveEl = $('live'), liveText = $('liveText'), refreshBtn = $('refreshBtn'), hintEl = $('hint');
   var banner = $('banner'), bannerText = $('bannerText'), emptyEl = $('empty');
-  var actionbar = $('actionbar'), selCount = $('selCount'), clearBtn = $('clearBtn'), downloadBtn = $('downloadBtn');
+  var actionbar = $('actionbar'), selCount = $('selCount'), clearBtn = $('clearBtn'), downloadBtn = $('downloadBtn'), downloadLabel = $('downloadLabel');
   var viewer = $('viewer'), vImg = $('vImg'), vName = $('vName'), vSelect = $('vSelect'), vDownload = $('vDownload');
-  var vClose = $('vClose'), vPrev = $('vPrev'), vNext = $('vNext'), toastEl = $('toast');
+  var vClose = $('vClose'), vPrev = $('vPrev'), vNext = $('vNext'), toastEl = $('toast'), vHint = $('vHint');
+  // Plain HTTP on the party Wi-Fi: no Share sheet here, so each phone gets the save path that works over HTTP.
+  var nav = window.navigator || {};
+  var ua = String(nav.userAgent || '');
+  var isIOS = /iPad|iPhone|iPod/.test(ua) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+  var isAndroid = /Android/i.test(ua);
+  var HOLD_HINT = 'Press and hold, then tap Save to Photos';
+  var viewerQueue = null; // iPhone: the selected photos to step through
 
   var tiles = new Map();   // id -> { photo, el }
   var selected = new Set();
@@ -314,7 +324,8 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
     var n = selected.size;
     selCount.textContent = n + ' selected';
     actionbar.classList.toggle('show', n > 0);
-    hintEl.textContent = n > 0 ? 'Tap more photos, then Download Selected' : 'Tap photos to select · ⤢ to preview';
+    downloadLabel.textContent = saveLabel(n);
+    hintEl.textContent = n > 0 ? 'Tap more photos, then ' + saveLabel(n) : 'Tap photos to select · ⤢ to preview';
     if (viewerId) syncViewerSelect();
   }
 
@@ -334,9 +345,36 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
     setTimeout(function () { a.remove(); }, 0);
   }
 
+  function saveLabel(n) {
+    if (isIOS) return 'Save to Photos';
+    if (isAndroid) return n > 1 ? 'Download ' + n + ' Photos' : 'Download';
+    return 'Download Selected';
+  }
+
+  function showHoldHint() {
+    vHint.hidden = false;
+    vHint.textContent = HOLD_HINT + (viewerQueue && viewerQueue.length > 1 ? ' · then tap › for the next one' : '');
+  }
+
+  // Android: one JPG per photo (lands in Gallery > Download), never a ZIP.
+  function downloadEach(ids) {
+    ids.forEach(function (id, i) {
+      setTimeout(function () { triggerDownload(photoUrl(id, true)); }, i * 700);
+    });
+    toast(ids.length === 1 ? 'Downloading · find it in your Gallery under Download' : 'Downloading ' + plural(ids.length, 'photo') + ' · find them in your Gallery under Download');
+  }
+
   function downloadSelected() {
     var ids = orderedSelection();
     if (!ids.length) return;
+    if (isIOS) {
+      // iPhone: show the full photo; press-and-hold saves it to Photos over plain HTTP.
+      viewerQueue = ids.slice();
+      openViewer(ids[0]);
+      showHoldHint();
+      return;
+    }
+    if (isAndroid) { downloadEach(ids); return; }
     if (ids.length === 1) {
       triggerDownload(photoUrl(ids[0], true));
       toast('Downloading 1 photo…');
@@ -356,7 +394,9 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
     viewerId = id;
     vImg.src = entry.photo.fullUrl || photoUrl(id, false);
     vImg.alt = entry.photo.name || 'Photo';
-    vName.textContent = entry.photo.name || '';
+    vName.textContent = (entry.photo.name || '') + (viewerQueue ? ' · ' + (viewerQueue.indexOf(id) + 1) + ' of ' + viewerQueue.length : '');
+    vDownload.textContent = isIOS ? 'Save to Photos' : 'Download';
+    if (viewerQueue) showHoldHint(); else vHint.hidden = true;
     syncViewerSelect();
     viewer.classList.add('show');
     document.body.classList.add('no-scroll');
@@ -369,6 +409,8 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
     document.body.classList.remove('no-scroll');
     vImg.removeAttribute('src');
     viewerId = null;
+    viewerQueue = null;
+    vHint.hidden = true;
   }
 
   function syncViewerSelect() {
@@ -379,10 +421,10 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
 
   function step(dir) {
     if (!viewerId) return;
-    var els = Array.prototype.slice.call(grid.children);
-    var i = els.findIndex(function (el) { return el.dataset.id === viewerId; });
-    var next = els[i + dir];
-    if (i >= 0 && next) openViewer(next.dataset.id);
+    var order = viewerQueue || Array.prototype.slice.call(grid.children).map(function (el) { return el.dataset.id; });
+    var i = order.indexOf(viewerId);
+    var next = order[i + dir];
+    if (i >= 0 && next) openViewer(next);
   }
 
   // ---------- events ----------
@@ -413,6 +455,8 @@ h1{font-size:22px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;te
   vSelect.addEventListener('click', function () { if (viewerId) toggleSelect(viewerId); });
   vDownload.addEventListener('click', function () {
     if (!viewerId) return;
+    if (isIOS) { showHoldHint(); return; }
+    if (isAndroid) { downloadEach([viewerId]); return; }
     triggerDownload(photoUrl(viewerId, true));
     toast('Downloading 1 photo…');
   });

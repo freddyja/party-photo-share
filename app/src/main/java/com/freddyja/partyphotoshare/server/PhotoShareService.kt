@@ -18,6 +18,9 @@ import com.freddyja.partyphotoshare.redirect.RedirectSettingsStore
 import com.freddyja.partyphotoshare.redirect.RedirectSyncClient
 import com.freddyja.partyphotoshare.redirect.RedirectSyncState
 import com.freddyja.partyphotoshare.redirect.SyncStatus
+import com.freddyja.partyphotoshare.relay.RelayStatus
+import com.freddyja.partyphotoshare.relay.RelayStore
+import com.freddyja.partyphotoshare.relay.RelayUploader
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Build
@@ -106,6 +109,10 @@ class PhotoShareService : Service() {
     @Volatile
     private var lastSuccessMs = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var relay: RelayUploader? = null
+    /** Set when update.php refuses an https target (v001 redirect accepts only http://<LAN IP>/). */
+    @Volatile
+    private var relayRedirectRejected = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,6 +121,7 @@ class PhotoShareService : Service() {
         repository = MediaRepository(this)
         syncClient = RedirectSyncClient(RedirectSettingsStore(this))
         syncExecutor = Executors.newSingleThreadExecutor()
+        relay = RelayUploader(repository, RelayStore(this), RedirectSettingsStore(this))
         createChannel()
     }
 
@@ -146,6 +154,7 @@ class PhotoShareService : Service() {
             return START_NOT_STICKY
         }
         acquireLocks()
+        relay?.start()
         _state.update { it.copy(running = true, starting = false, folderName = folderName, error = null) }
         // Start Sharing tapped or folder switched: always publish the target again.
         lastAttemptKey = null
@@ -170,6 +179,8 @@ class PhotoShareService : Service() {
         }
         exec?.shutdown()
         syncExecutor = null
+        relay?.stop()
+        relay = null
         RedirectSyncClient.publish(RedirectSyncState())
         server?.stop()
         server = null
@@ -221,6 +232,7 @@ class PhotoShareService : Service() {
             getSystemService(NotificationManager::class.java)
                 ?.notify(NOTIFICATION_ID, buildNotification(srv.folderName, url, guests))
         }
+        if (address != null) relay?.tick(bucket, srv.folderName)
         maybeSyncRedirect(url, srv.folderName, force)
     }
 
@@ -240,8 +252,12 @@ class PhotoShareService : Service() {
             RedirectSyncClient.publish(RedirectSyncState(SyncStatus.NO_TOKEN, RedirectSyncClient.hostPortOf(url)))
             return
         }
+        // Prefer the HTTPS relay gallery for the permanent link; the local URL stays the offline fallback.
+        val relayUrl = RelayUploader.state.value
+            .takeIf { it.status == RelayStatus.LIVE && !relayRedirectRejected }?.galleryUrl
+        val target = relayUrl ?: url
         val now = SystemClock.elapsedRealtime()
-        val key = url + "|" + folderName
+        val key = target + "|" + folderName
         val changed = key != lastAttemptKey
         val retryDue = RedirectSyncClient.state.value.status != SyncStatus.SYNCED && now - lastAttemptMs > RETRY_MS
         val heartbeatDue = now - lastSuccessMs > HEARTBEAT_MS
@@ -256,7 +272,13 @@ class PhotoShareService : Service() {
         try {
             exec.execute {
                 try {
-                    val result = client.syncTarget(url, folderName)
+                    var result = client.syncTarget(target, folderName)
+                    if (target == relayUrl && result.status == SyncStatus.ERROR && result.message == "Server rejected address") {
+                        // Live update.php only stores http://<LAN IP>/ targets: keep the local URL there.
+                        relayRedirectRejected = true
+                        lastAttemptKey = url + "|" + folderName
+                        result = client.syncTarget(url, folderName)
+                    }
                     if (result.status == SyncStatus.SYNCED) lastSuccessMs = SystemClock.elapsedRealtime()
                     RedirectSyncClient.publish(result)
                 } catch (t: Throwable) {

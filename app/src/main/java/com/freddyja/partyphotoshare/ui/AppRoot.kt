@@ -32,6 +32,7 @@ fun AppRoot(vm: AppViewModel) {
     val context = LocalContext.current
     val share by vm.shareState.collectAsStateWithLifecycle()
     val sync by vm.syncState.collectAsStateWithLifecycle()
+    val relay by vm.relayState.collectAsStateWithLifecycle()
     var hasPermission by remember { mutableStateOf(hasMediaPermission(context)) }
     var askedOnce by rememberSaveable { mutableStateOf(false) }
     var screen by rememberSaveable {
@@ -125,6 +126,7 @@ fun AppRoot(vm: AppViewModel) {
             permanentUrl = vm.redirectSettings.redirectUrl,
             useLocalQr = vm.redirectSettings.useLocalQr,
             sync = sync,
+            relayUrl = relay.galleryUrl,
             onToggleQr = { vm.setUseLocalQr(!vm.redirectSettings.useLocalQr) },
         )
     }
